@@ -1,4 +1,3 @@
-
 import requests
 import numpy as np
 import matplotlib.pyplot as plt
@@ -7,36 +6,33 @@ from scipy.signal import butter
 from collections import deque
 from datetime import datetime
 
-# 1. THIẾT KẾ BỘ LỌC IIR
-sampling_interval = 60    # Giây
-cutoff_period = 300       # Giây
+# ==================== THIẾT KẾ BỘ LỌC (ĐÚNG VỚI TẦN SỐ LẤY MẪU) ====================
+sampling_interval = 60    # Giây -> mỗi 60 giây lấy 1 mẫu
+cutoff_period = 300       # Giây -> lọc bỏ biến động nhanh hơn 5 phút
 
-# Tính toán các thông số
-fs = 1 / sampling_interval       # Tần số lấy mẫu (Hz)
-fc = 1 / cutoff_period           # Tần số cắt (Hz)
-wn = fc / (0.5 * fs)             # Tần số chuẩn hóa Wn
+fs = 1 / sampling_interval        # Tần số lấy mẫu thực tế: 1/60 Hz
+fc = 1 / cutoff_period            # Tần số cắt: 1/300 Hz
+wn = fc / (0.5 * fs)              # Tần số chuẩn hóa
 
 b, a = butter(2, wn, btype='low')
 
 print("=" * 60)
 print("THÔNG SỐ BỘ LỌC IIR BUTTERWORTH")
 print("=" * 60)
-print(f"Tần số lấy mẫu (fs): {fs:.6f} Hz")
-print(f"Tần số cắt (fc): {fc:.6f} Hz")
+print(f"Tần số lấy mẫu (fs): {fs:.6f} Hz (mỗi {sampling_interval} giây 1 mẫu)")
+print(f"Tần số cắt (fc): {fc:.6f} Hz (chu kỳ {cutoff_period} giây)")
 print(f"Tần số chuẩn hóa (Wn): {wn:.6f}")
 print(f"Hệ số b (tử số): {b}")
 print(f"Hệ số a (mẫu số): {a}")
 print("=" * 60)
 
-# ==================================================
-# 2. CLASS BỘ LỌC IIR
-# ==================================================
+# ==================== LỚP BỘ LỌC IIR ====================
 class IIRFilter:
     def __init__(self, b, a, initial_value):
         self.b, self.a = b, a
         self.x_hist = [initial_value] * len(b)
         self.y_hist = [initial_value] * (len(a) - 1)
-        self.filtered_history = []  # Lưu lịch sử để phân tích
+        self.filtered_history = []
 
     def step(self, x_new):
         self.x_hist = [x_new] + self.x_hist[:-1]
@@ -45,27 +41,19 @@ class IIRFilter:
         self.filtered_history.append(y_new)
         return y_new
 
-# ==================================================
-# 3. PHÂN TÍCH XU HƯỚNG VÀ DỰ BÁO (PHÁT TRIỂN THÊM)
-# ==================================================
+# ==================== PHÂN TÍCH XU HƯỚNG & DỰ BÁO ====================
 def analyze_and_forecast(filtered_data, raw_data):
-    """
-    Phân tích xu hướng và dự báo nhiệt độ
-    Đáp ứng yêu cầu "phát triển thêm" của đề bài
-    Trả về: (trend, slope, forecast, stats, warning)
-    """
     if len(filtered_data) < 10:
         return "Đang thu thập dữ liệu...", 0, "---", "---", "Đang thu thập..."
-    
-    # Chuyển deque sang list
+
     filtered_list = list(filtered_data)
     raw_list = list(raw_data)
-    
-    # 1. Phân tích xu hướng bằng độ dốc
+
+    # Xu hướng dựa trên 10 mẫu gần nhất (mỗi mẫu cách nhau 60 giây)
     recent_filtered = filtered_list[-10:]
     x = np.arange(len(recent_filtered))
-    slope = np.polyfit(x, recent_filtered, 1)[0]
-    
+    slope = np.polyfit(x, recent_filtered, 1)[0]   # độ dốc (độ/phút)
+
     if slope > 0.03:
         trend = "📈 TĂNG NHANH"
         warning = "⚠️ Cảnh báo nóng lên!"
@@ -81,44 +69,38 @@ def analyze_and_forecast(filtered_data, raw_data):
     else:
         trend = "➡️ ỔN ĐỊNH"
         warning = "Nhiệt độ ổn định"
-    
-    # 2. Dự báo 3 bước tiếp theo (hồi quy bậc 2)
+
+    # Dự báo 3 bước tiếp theo (3 phút) bằng hồi quy bậc 2
     if len(filtered_list) >= 15:
         recent_for_pred = filtered_list[-15:]
         x_pred = np.arange(len(recent_for_pred))
         coeffs = np.polyfit(x_pred, recent_for_pred, 2)
         poly = np.poly1d(coeffs)
-        
         next_1 = poly(len(recent_for_pred) + 1)
         next_2 = poly(len(recent_for_pred) + 2)
         next_3 = poly(len(recent_for_pred) + 3)
         forecast = f"{next_1:.1f}°C → {next_2:.1f}°C → {next_3:.1f}°C"
     else:
         forecast = "Chưa đủ dữ liệu"
-    
-    # 3. Thống kê
+
     avg_raw = np.mean(raw_list[-20:]) if len(raw_list) >= 20 else np.mean(raw_list)
     avg_filtered = np.mean(filtered_list[-20:]) if len(filtered_list) >= 20 else np.mean(filtered_list)
     noise_level = abs(avg_raw - avg_filtered)
-    
     stats = f"TB thô: {avg_raw:.1f}°C | TB lọc: {avg_filtered:.1f}°C | Nhiễu: ±{noise_level:.2f}°C"
-    
+
     return trend, slope, forecast, stats, warning
 
-# ==================================================
-# 4. SETUP ĐỒ THỊ (CẢI TIẾN HIỂN THỊ)
-# ==================================================
+# ==================== SETUP ĐỒ THỊ ====================
 url = "https://api.open-meteo.com/v1/forecast?latitude=21.0285&longitude=105.8542&current_weather=true"
 initial_temp = 25.0
 iir = IIRFilter(b, a, initial_temp)
 
-# Tạo figure với 2 đồ thị
 fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 9))
 plt.subplots_adjust(hspace=0.3)
 
-# Đồ thị 1: Nhiệt độ theo thời gian
-raw_data = deque([initial_temp]*60, maxlen=60)
-filtered_data = deque([initial_temp]*60, maxlen=60)
+# Đồ thị 1: Nhiệt độ theo thời gian (trục x là phút, mỗi điểm cách 1 phút)
+raw_data = deque([initial_temp] * 60, maxlen=60)
+filtered_data = deque([initial_temp] * 60, maxlen=60)
 
 line_raw, = ax1.plot([], [], 'r', label='Nhiệt độ thực (có nhiễu)', alpha=0.4, linewidth=1)
 line_filtered, = ax1.plot([], [], 'b', label='Nhiệt độ sau lọc IIR', linewidth=2)
@@ -127,55 +109,46 @@ ax1.set_ylim(20, 35)
 ax1.set_xlim(0, 60)
 ax1.set_ylabel('Nhiệt độ (°C)')
 ax1.set_xlabel('Thời gian (phút)')
-ax1.set_title('LỌC NHIỆT ĐỘ BẰNG IIR BUTTERWORTH BẬC 2')
+ax1.set_title('LỌC NHIỆT ĐỘ BẰNG IIR BUTTERWORTH BẬC 2 (lấy mẫu mỗi 60 giây)')
 ax1.legend(loc='upper right')
 ax1.grid(True, alpha=0.3)
 
-# Text hiển thị thông số bộ lọc trên đồ thị 1
-filter_info = ax1.text(0.02, 0.95, '', transform=ax1.transAxes, 
-                       fontsize=9, verticalalignment='top',
-                       bbox=dict(boxstyle='round', facecolor='white', alpha=0.7))
+filter_info = ax1.text(0.02, 0.95, '', transform=ax1.transAxes, fontsize=9,
+                       verticalalignment='top', bbox=dict(boxstyle='round', facecolor='white', alpha=0.7))
 
-# Đồ thị 2: Phân tích xu hướng và dự báo
-info_text = ax2.text(0.02, 0.95, '', transform=ax2.transAxes, 
-                     fontsize=10, verticalalignment='top',
-                     bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8))
+# Đồ thị 2: Phân tích và dự báo
+info_text = ax2.text(0.02, 0.95, '', transform=ax2.transAxes, fontsize=10,
+                     verticalalignment='top', bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8))
 ax2.set_xlim(0, 1)
 ax2.set_ylim(0, 1)
 ax2.axis('off')
 ax2.set_title('PHÂN TÍCH & DỰ BÁO')
 
-# ==================================================
-# 5. HÀM UPDATE CHÍNH (ĐÃ SỬA LỖI)
-# ==================================================
+# ==================== HÀM UPDATE (CHẠY MỖI 60 GIÂY) ====================
 def update(frame):
-    # Lấy dữ liệu nhiệt độ thực từ API
     try:
         response = requests.get(url, timeout=5)
         real_temp = response.json()["current_weather"]["temperature"]
     except Exception as e:
         print(f"Lỗi API: {e}")
-        real_temp = raw_data[-1]  # Giữ giá trị cũ
-    
-    # Thêm nhiễu ngẫu nhiên để mô phỏng tín hiệu thực tế
+        real_temp = raw_data[-1]  # giữ giá trị cũ
+
+    # Thêm nhiễu ngẫu nhiên
     temp_with_noise = real_temp + np.random.uniform(-0.5, 0.5)
-    
-    # Cập nhật dữ liệu
+
     raw_data.append(temp_with_noise)
     filtered_value = iir.step(temp_with_noise)
     filtered_data.append(filtered_value)
-    
-    # Vẽ đồ thị 1
+
+    # Cập nhật đồ thị
     line_raw.set_data(range(60), raw_data)
     line_filtered.set_data(range(60), filtered_data)
-    
-    # Cập nhật thông số bộ lọc
-    filter_info.set_text(f"Fs = {fs:.4f} Hz | Fc = {fc:.4f} Hz | Wn = {wn:.4f}")
-    
-    # Phân tích và dự báo (đáp ứng yêu cầu phát triển thêm)
-    trend, slope, forecast, stats, warning = analyze_and_forecast(filtered_data, raw_data)
 
-    # Cập nhật đồ thị 2 với kết quả phân tích
+    # Hiển thị thông số bộ lọc
+    filter_info.set_text(f"Fs = {fs:.4f} Hz (1 mẫu/{sampling_interval}s) | Fc = {fc:.4f} Hz | Wn = {wn:.4f}")
+
+    # Phân tích và dự báo
+    trend, slope, forecast, stats, warning = analyze_and_forecast(filtered_data, raw_data)
     current_time = datetime.now().strftime("%H:%M:%S")
     analysis_text = f"""
     ═══════════════════════════════════════════════
@@ -198,18 +171,16 @@ def update(frame):
     
     ═══════════════════════════════════════════════
     """
-    
     info_text.set_text(analysis_text)
-    
+
     return line_raw, line_filtered, filter_info, info_text
 
-# ==================================================
-# 6. CHẠY CHƯƠNG TRÌNH
-# ==================================================
+# ==================== CHẠY CHƯƠNG TRÌNH ====================
 print("\n🟢 ĐANG CHẠY BÀI TẬP LỚN XỬ LÝ TÍN HIỆU SỐ...")
-print("🟢 Đóng cửa sổ đồ thị để dừng chương trình\n")
+print("🟢 Mỗi 60 giây sẽ lấy nhiệt độ từ API một lần.")
+print("🟢 Đóng cửa sổ đồ thị để dừng chương trình.\n")
 
-ani = FuncAnimation(fig, update, interval=1000, blit=True, cache_frame_data=False)
+ani = FuncAnimation(fig, update, interval=60000, blit=True, cache_frame_data=False)  # 60000ms = 60 giây
 plt.tight_layout()
 plt.show()
 
